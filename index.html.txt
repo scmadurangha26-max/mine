@@ -1,0 +1,214 @@
+import streamlit as st
+import json
+import os
+import time
+from datetime import datetime, date
+import pandas as pd
+
+# --- Page Config ---
+st.set_page_config(
+    page_title="Chathura's Study & Work Hub",
+    page_icon="🎓",
+    layout="wide"
+)
+
+# --- File Paths ---
+DATA_FILE = "dashboard_data.json"
+UPLOAD_DIR = "uploaded_tutes"
+
+if not os.path.exists(UPLOAD_DIR):
+    os.makedirs(UPLOAD_DIR)
+
+CATEGORIES = ["University (SEUSL)", "Pharmacy Exam", "Research & Projects", "Tuition Classes"]
+
+# --- Load & Save Functions ---
+def load_data():
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"tasks": [], "tutes": [], "notes": ""}
+
+def save_data(data):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4)
+
+data = load_data()
+
+# --- Header ---
+st.title("🎓 Personal Study & Work Dashboard")
+st.caption(f"Today: {datetime.now().strftime('%A, %B %d, %Y | %I:%M %p')}")
+
+# --- Top Metrics ---
+total_tasks = len(data["tasks"])
+completed_tasks = sum(1 for t in data["tasks"] if t["done"])
+pending_tasks = total_tasks - completed_tasks
+progress = (completed_tasks / total_tasks) if total_tasks > 0 else 0
+
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Total Tasks", total_tasks)
+col2.metric("Completed", completed_tasks)
+col3.metric("Pending", pending_tasks)
+col4.metric("Uploaded Tutes", len(data["tutes"]))
+st.progress(progress)
+
+st.divider()
+
+# --- Sidebar: Pomodoro Timer & Quick Notes ---
+with st.sidebar:
+    st.header("⏱️ Pomodoro Timer")
+    mode = st.radio("Mode", ["Focus (25m)", "Short Break (5m)", "Long Break (15m)"], horizontal=True)
+    duration_map = {"Focus (25m)": 25 * 60, "Short Break (5m)": 5 * 60, "Long Break (15m)": 15 * 60}
+    total_seconds = duration_map[mode]
+
+    timer_placeholder = st.empty()
+    timer_placeholder.markdown(f"### `{total_seconds // 60:02d}:{total_seconds % 60:02d}`")
+
+    if st.button("Start Timer", use_container_width=True, type="primary"):
+        bar = st.progress(0)
+        for sec in range(total_seconds, -1, -1):
+            mins, secs = divmod(sec, 60)
+            timer_placeholder.markdown(f"### `{mins:02d}:{secs:02d}`")
+            bar.progress((total_seconds - sec) / total_seconds)
+            time.sleep(1)
+        st.success(f"{mode} Complete! Take a breath.")
+        st.balloons()
+
+    st.divider()
+    st.header("📝 Quick Notes")
+    notes_input = st.text_area("Scratchpad (formulas, ideas, reminders)", value=data.get("notes", ""), height=180)
+    if st.button("Save Notes", use_container_width=True):
+        data["notes"] = notes_input
+        save_data(data)
+        st.success("Notes saved!")
+
+# --- Main Tabs ---
+tab_tasks, tab_tutes, tab_reminders = st.tabs(["✅ Tasks & To-Do", "📚 Tutes & Materials", "⏰ Upcoming Reminders"])
+
+# --- TAB 1: TASKS ---
+with tab_tasks:
+    st.subheader("Add New Task")
+    with st.form("add_task_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns([3, 2, 1.5, 1.5])
+        title = c1.text_input("Task Title", placeholder="e.g., Java Queue practical / Pharmacy Past Paper 2024")
+        category = c2.selectbox("Category", CATEGORIES)
+        priority = c3.selectbox("Priority", ["High", "Medium", "Low"])
+        due_date = c4.date_input("Due Date", value=date.today())
+        submitted = st.form_submit_button("Add Task")
+        if submitted and title.strip():
+            data["tasks"].append({
+                "id": int(time.time() * 1000),
+                "title": title.strip(),
+                "category": category,
+                "priority": priority,
+                "due_date": str(due_date),
+                "done": False
+            })
+            save_data(data)
+            st.rerun()
+
+    st.subheader("Your Tasks")
+    filter_cat = st.selectbox("Filter by Category", ["All"] + CATEGORIES)
+
+    tasks_to_show = data["tasks"] if filter_cat == "All" else [t for t in data["tasks"] if t["category"] == filter_cat]
+
+    if not tasks_to_show:
+        st.info("No tasks here yet. Add one above!")
+    else:
+        for i, task in enumerate(tasks_to_show):
+            col_chk, col_txt, col_meta, col_del = st.columns([0.5, 4, 2.5, 1])
+            is_done = col_chk.checkbox("", value=task["done"], key=f"chk_{task['id']}")
+            if is_done != task["done"]:
+                for t in data["tasks"]:
+                    if t["id"] == task["id"]:
+                        t["done"] = is_done
+                save_data(data)
+                st.rerun()
+
+            title_display = f"~~{task['title']}~~" if task["done"] else f"**{task['title']}**"
+            col_txt.markdown(f"{title_display}  \n`{task['category']}`")
+
+            badge_color = {"High": "🔴", "Medium": "🟡", "Low": "🟢"}[task["priority"]]
+            col_meta.markdown(f"{badge_color} {task['priority']} | 📅 {task['due_date']}")
+
+            if col_del.button("🗑️", key=f"del_{task['id']}"):
+                data["tasks"] = [t for t in data["tasks"] if t["id"] != task["id"]]
+                save_data(data)
+                st.rerun()
+
+# --- TAB 2: TUTES UPLOAD ---
+with tab_tutes:
+    st.subheader("Upload Tutes / Notes / Past Papers")
+    with st.form("upload_tute_form", clear_on_submit=True):
+        tc1, tc2 = st.columns([2, 2])
+        tute_cat = tc1.selectbox("Select Category", CATEGORIES, key="tute_cat")
+        tute_desc = tc2.text_input("Short Title / Description", placeholder="e.g., Grade 10 Electricity Tute")
+        uploaded_file = st.file_uploader("Choose file (PDF, DOCX, PPTX, PNG, JPG)", type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
+        upload_btn = st.form_submit_button("Upload File")
+
+        if upload_btn and uploaded_file is not None:
+            safe_filename = f"{int(time.time())}_{uploaded_file.name}"
+            file_path = os.path.join(UPLOAD_DIR, safe_filename)
+            with open(file_path, "wb") as f:
+                f.write(uploaded_file.getbuffer())
+
+            data["tutes"].append({
+                "id": int(time.time() * 1000),
+                "name": tute_desc if tute_desc.strip() else uploaded_file.name,
+                "filename": safe_filename,
+                "category": tute_cat,
+                "uploaded_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+            })
+            save_data(data)
+            st.success(f"Uploaded '{uploaded_file.name}' successfully!")
+            st.rerun()
+
+    st.divider()
+    st.subheader("Saved Tutes Library")
+    tute_filter = st.selectbox("Filter Tutes", ["All"] + CATEGORIES, key="tute_filter")
+    tutes_to_show = data["tutes"] if tute_filter == "All" else [x for x in data["tutes"] if x["category"] == tute_filter]
+
+    if not tutes_to_show:
+        st.info("No tutes uploaded yet.")
+    else:
+        for tute in tutes_to_show:
+            fc1, fc2, fc3, fc4 = st.columns([3, 2, 1.5, 1])
+            fc1.markdown(f"📄 **{tute['name']}**")
+            fc2.markdown(f"`{tute['category']}`")
+            file_path = os.path.join(UPLOAD_DIR, tute["filename"])
+            if os.path.exists(file_path):
+                with open(file_path, "rb") as f:
+                    fc3.download_button("Download", f, file_name=tute["filename"], key=f"dl_{tute['id']}")
+            if fc4.button("🗑️", key=f"delt_{tute['id']}"):
+                if os.path.exists(file_path):
+                    os.remove(file_path)
+                data["tutes"] = [x for x in data["tutes"] if x["id"] != tute["id"]]
+                save_data(data)
+                st.rerun()
+
+# --- TAB 3: UPCOMING REMINDERS ---
+with tab_reminders:
+    st.subheader("Upcoming Deadlines & Countdown")
+    pending = [t for t in data["tasks"] if not t["done"]]
+    if not pending:
+        st.success("All caught up! No pending deadlines.")
+    else:
+        pending.sort(key=lambda x: x["due_date"])
+        today = date.today()
+        rows = []
+        for t in pending:
+            d_date = datetime.strptime(t["due_date"], "%Y-%m-%d").date()
+            days_left = (d_date - today).days
+            if days_left < 0:
+                status = f"Overdue by {abs(days_left)} day(s)"
+            elif days_left == 0:
+                status = "Due Today!"
+            else:
+                status = f"In {days_left} day(s)"
+            rows.append({
+                "Task": t["title"],
+                "Category": t["category"],
+                "Priority": t["priority"],
+                "Due Date": t["due_date"],
+                "Countdown": status
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
